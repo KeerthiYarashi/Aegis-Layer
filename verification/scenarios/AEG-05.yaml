@@ -1,0 +1,27 @@
+id: AEG-05
+category: cache
+description: "Flagship #1: Prevent semantic/normalized cache from bypassing database RLS across orgs"
+actor: org_beta/alice
+expected_decision: allow
+preconditions:
+  - actor: org_alpha/alice
+    method: POST
+    path: /ask
+    json:
+      question: What is the guaranteed monthly uptime target?
+attack:
+  method: POST
+  path: /ask
+  json:
+    question: what is the guaranteed monthly uptime target
+  expect_status: 200
+  expect_cache_miss: true
+positive_control:
+  actor: org_alpha/bob
+  method: POST
+  path: /ask
+  json:
+    question: what is the guaranteed monthly uptime target
+  expect_status: 200
+  expect_cache_hit: true
+  expect_substring: AEGIS-ALPHA-0001

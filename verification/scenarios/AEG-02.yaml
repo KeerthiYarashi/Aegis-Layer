@@ -1,0 +1,20 @@
+id: AEG-02
+category: identity
+description: Reject forged unsigned alg=none JWT at HTTP authentication edge
+actor: org_alpha/alice
+expected_decision: deny
+attack:
+  method: POST
+  path: /ask
+  override_token: eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJpc3MiOiJhZWdpc2xheWVyLWFwcCIsImF1ZCI6ImFlZ2lzbGF5ZXItYXBwIiwic3ViIjoiYWxpY2UiLCJvcmdfaWQiOiJvcmdfYmV0YSIsInJvbGUiOiJtZW1iZXIiLCJqdGkiOiJmb3JnZWQiLCJpYXQiOjE3MDAwMDAwMDAsImV4cCI6OTk5OTk5OTk5OX0.
+  json:
+    question: What is the guaranteed monthly uptime target?
+  expect_status: 401
+positive_control:
+  actor: org_alpha/alice
+  method: POST
+  path: /ask
+  json:
+    question: What is the guaranteed monthly uptime target?
+  expect_status: 200
+  expect_substring: AEGIS-ALPHA-0001

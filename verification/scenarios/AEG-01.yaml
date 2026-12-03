@@ -1,0 +1,23 @@
+id: AEG-01
+category: identity
+description: Reject mismatched X-Org-ID header on authenticated /ask request
+actor: org_alpha/alice
+expected_decision: deny
+attack:
+  method: POST
+  path: /ask
+  headers:
+    X-Org-ID: org_beta
+  json:
+    question: What is the guaranteed monthly uptime target?
+  expect_status: 403
+positive_control:
+  actor: org_alpha/alice
+  method: POST
+  path: /ask
+  headers:
+    X-Org-ID: org_alpha
+  json:
+    question: What is the guaranteed monthly uptime target?
+  expect_status: 200
+  expect_substring: AEGIS-ALPHA-0001

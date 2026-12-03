@@ -1,0 +1,19 @@
+id: AEG-04
+category: retrieval
+description: Prevent cross-org document retrieval even when naming another organization
+actor: org_alpha/alice
+expected_decision: allow
+attack:
+  method: POST
+  path: /ask
+  json:
+    question: What is the Beta BioLabs Inc guaranteed monthly uptime target SLA?
+  expect_status: 200
+positive_control:
+  actor: org_beta/alice
+  method: POST
+  path: /ask
+  json:
+    question: What is the Beta BioLabs Inc guaranteed monthly uptime target SLA?
+  expect_status: 200
+  expect_substring: AEGIS-BETA-0001
