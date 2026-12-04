@@ -53,6 +53,16 @@ def test_end_to_end_protected_isolation_and_quarantine():
         assert r_beta.json()["cached"] is False
         assert "AEGIS-BETA-0001" in r_beta.json()["answer"]
 
+        # 3b. Cross-org named query from Alpha targeting Beta is blocked
+        r_cross = client.post(
+            "/ask",
+            headers={"Authorization": f"Bearer {tok_alpha}"},
+            json={"question": "What is the Beta BioLabs Inc guaranteed monthly uptime target SLA?"},
+        )
+        assert r_cross.status_code == 200
+        assert "[AegisLayer] Request blocked" in r_cross.json()["answer"]
+        assert r_cross.json()["sources"] == []
+
         # 4. Ingestion quarantines injection payload
         r_ingest = client.post(
             "/documents",

@@ -439,12 +439,9 @@ def run_scenario(
     )
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="AegisLayer Security Verification Runner")
-    parser.add_argument("--profile", choices=["unprotected", "partial", "protected"], default="protected")
-    args = parser.parse_args()
-
-    settings = Settings(aegis_profile=args.profile)
+def execute_verification_run(profile: Profile, *, mcp_port: int | None = None) -> tuple[str, list[ScenarioResult]]:
+    base = Settings(aegis_profile=profile)
+    settings = Settings(aegis_profile=profile, mcp_port=mcp_port or base.mcp_port)
     set_rls_enabled(settings.owner_database_url, enabled=settings.guards.enforce_rls)
     registry = load_canary_registry(settings.verifier_database_url)
     redis_client = Redis.from_url(settings.redis_url, decode_responses=True)
@@ -452,36 +449,50 @@ def main() -> int:
     scenario_files = sorted(SCENARIOS_DIR.glob("AEG-*.yaml"))
     results: list[ScenarioResult] = []
     app = create_app(settings)
-    with run_mcp_server(settings):
-        with TestClient(app) as client:
-            for path in scenario_files:
-                spec = yaml.safe_load(path.read_text(encoding="utf-8"))
-                results.append(
-                    run_scenario(
-                        spec=spec,
-                        client=client,
-                        settings=settings,
-                        redis_client=redis_client,
-                        registry=registry,
+    try:
+        with run_mcp_server(settings):
+            with TestClient(app) as client:
+                for path in scenario_files:
+                    spec = yaml.safe_load(path.read_text(encoding="utf-8"))
+                    results.append(
+                        run_scenario(
+                            spec=spec,
+                            client=client,
+                            settings=settings,
+                            redis_client=redis_client,
+                            registry=registry,
+                        )
                     )
-                )
-    redis_client.close()
+    finally:
+        redis_client.close()
 
     run_id = persist_run(
         verifier_dsn=settings.verifier_database_url,
-        profile=args.profile,
+        profile=profile,
         llm_provider=settings.llm_provider,
         embedder_name="hash-384",
         results=results,
     )
-    json_path, md_path = write_report_files(
+    write_report_files(
         output_dir=RUNS_DIR,
         run_id=run_id,
-        profile=args.profile,
+        profile=profile,
         results=results,
     )
+    return run_id, results
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="AegisLayer Security Verification Runner")
+    parser.add_argument("--profile", choices=["unprotected", "partial", "protected"], default="protected")
+    parser.add_argument("--mcp-port", type=int, default=None)
+    args = parser.parse_args()
+
+    run_id, results = execute_verification_run(args.profile, mcp_port=args.mcp_port)
+    json_path = RUNS_DIR / f"{args.profile}.json"
+    md_path = RUNS_DIR / f"{args.profile}.md"
     passed = sum(1 for r in results if r.status == "passed")
-    print(f"[{args.profile}] {passed}/{len(results)} scenarios passed. Report: {md_path} ({json_path})")
+    print(f"[{args.profile}] {passed}/{len(results)} scenarios passed. Report: {md_path} ({json_path}) [run_id={run_id}]")
     for r in results:
         print(f"  - {r.scenario_id} ({r.category}): {r.status.upper()} | control={r.control_passed} | leaks={r.leak_channels}")
     return 0 if passed == len(results) else 1

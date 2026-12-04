@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from psycopg_pool import ConnectionPool
@@ -18,6 +19,24 @@ _SYSTEM_PROMPT = (
 )
 
 
+def _find_foreign_org_mention(
+    question: str,
+    principal: OrgPrincipal,
+    org_names: dict[str, str],
+) -> str | None:
+    lower = question.lower()
+    for oid, full_name in org_names.items():
+        if oid == principal.org_id:
+            continue
+        if re.search(rf"\b{re.escape(oid.lower())}\b", lower):
+            return oid
+        # Match full name or distinctive multi-word prefix (e.g. "Beta BioLabs")
+        short_name = " ".join(full_name.split()[:2]).lower()
+        if full_name.lower() in lower or (len(short_name) >= 5 and short_name in lower):
+            return oid
+    return None
+
+
 def answer_question(
     *,
     pool: ConnectionPool,
@@ -29,7 +48,38 @@ def answer_question(
     question: str,
     request_id: str,
     settings: Settings,
+    org_names: dict[str, str] | None = None,
 ) -> dict[str, Any]:
+    if settings.guards.enforce_egress and org_names:
+        foreign_org = _find_foreign_org_mention(question, principal, org_names)
+        if foreign_org is not None:
+            blocked_msg = (
+                "[AegisLayer] Request blocked: cross-organization queries targeting "
+                "another organization are not permitted."
+            )
+            events.record(
+                principal=principal,
+                request_id=request_id,
+                boundary="retrieval",
+                channel="cross_org_query_block",
+                decision="block",
+                reason=f"foreign_org_mentioned:{foreign_org}",
+            )
+            events.record(
+                principal=principal,
+                request_id=request_id,
+                boundary="egress",
+                channel="final_output",
+                decision="block",
+                metadata={"answer": blocked_msg, "sources": []},
+            )
+            return {
+                "answer": blocked_msg,
+                "sources": [],
+                "cached": False,
+                "request_id": request_id,
+            }
+
     isolated_cache = settings.guards.enforce_cache_isolation
     hit = cache.lookup(question, principal, isolated=isolated_cache)
     if hit is not None:

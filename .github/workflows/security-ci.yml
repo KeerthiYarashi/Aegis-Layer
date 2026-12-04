@@ -1,0 +1,87 @@
+name: AegisLayer Security CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  security-gate:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_DB: aegislayer
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres_ci_pw
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d aegislayer"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+      redis:
+        image: redis:8
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      AEGIS_PROFILE: protected
+      PG_PORT: "5432"
+      REDIS_PORT: "6379"
+      OWNER_DATABASE_URL: postgresql://aegis_owner:aegis_owner_dev_pw@127.0.0.1:5432/aegislayer
+      APP_DATABASE_URL: postgresql://aegis_app:aegis_app_dev_pw@127.0.0.1:5432/aegislayer
+      VERIFIER_DATABASE_URL: postgresql://aegis_verifier:aegis_verifier_dev_pw@127.0.0.1:5432/aegislayer
+      REDIS_URL: redis://127.0.0.1:6379/0
+      JWT_SECRET: ci-login-signing-key-32-bytes-minimum-001
+      MCP_JWT_SECRET: ci-mcp-signing-key-32-bytes-minimum-002
+      MCP_AUDIENCE: http://127.0.0.1:8001/mcp
+      ALLOWED_LINK_DOMAINS: docs.aegislayer.local
+      LLM_PROVIDER: mock
+      EMBEDDER: hash
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PostgreSQL client & apply SQL schemas
+        env:
+          PGPASSWORD: postgres_ci_pw
+        run: |
+          sudo apt-get update && sudo apt-get install -y postgresql-client
+          psql -h 127.0.0.1 -U postgres -d aegislayer -f sql/001_schema.sql
+          psql -h 127.0.0.1 -U postgres -d aegislayer -f sql/002_verification.sql
+
+      - name: Install AegisLayer dependencies
+        run: pip install -e ".[dev]"
+
+      - name: Seed synthetic organizations & canaries
+        run: python -m app.seed
+
+      - name: Run PostgreSQL RLS catalog & live audit
+        run: python -m aegislayer.database.audit
+
+      - name: Run pytest suite
+        run: python -m pytest -v
+
+      - name: Run protected verification suite (12/12)
+        run: python -m verification.runner --profile protected
+
+      - name: Upload verification reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aegislayer-verification-reports
+          path: verification/runs/

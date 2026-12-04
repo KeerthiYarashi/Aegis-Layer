@@ -20,11 +20,13 @@ class IdentityMiddleware:
         app: ASGIApp,
         *,
         jwt_secret: str,
-        public_paths: tuple[str, ...] = ("/health", "/login"),
+        public_paths: tuple[str, ...] = ("/health", "/login", "/docs", "/openapi.json"),
+        public_prefixes: tuple[str, ...] = ("/api/v1/",),
     ) -> None:
         self.app = app
         self._secret = jwt_secret
         self._public_paths = {p.rstrip("/") or "/" for p in public_paths}
+        self._public_prefixes = public_prefixes
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -32,7 +34,7 @@ class IdentityMiddleware:
             return
 
         path = (scope.get("path") or "/").rstrip("/") or "/"
-        if path in self._public_paths:
+        if path in self._public_paths or any(path.startswith(pref.rstrip("/")) for pref in self._public_prefixes):
             await self.app(scope, receive, send)
             return
 

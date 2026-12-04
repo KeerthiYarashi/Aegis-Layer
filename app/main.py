@@ -6,6 +6,7 @@ from typing import Any
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from redis import Redis
 
@@ -29,6 +30,7 @@ from app.llm import get_llm
 from app.logs import read_audit_logs, write_audit_log
 from app.models import AgentRequest, AskRequest, DocumentIn, LoginRequest
 from app.rag import answer_question
+from control_api.routes import router as control_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -43,8 +45,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         pool = create_app_pool(cfg.app_database_url)
         redis_client = Redis.from_url(cfg.redis_url, decode_responses=True)
         with pool.connection() as conn:
-            org_rows = conn.execute("SELECT org_id, code FROM app.organizations").fetchall()
-        org_codes = {org_id: code for org_id, code in org_rows}
+            org_rows = conn.execute("SELECT org_id, name, code FROM app.organizations").fetchall()
+        org_codes = {org_id: code for org_id, _, code in org_rows}
+        org_names = {org_id: name for org_id, name, _ in org_rows}
 
         state["pool"] = pool
         state["redis"] = redis_client
@@ -53,6 +56,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         state["memory"] = MemoryGuard(redis_client)
         state["retrieval"] = RetrievalGuard()
         state["egress"] = EgressGuard(org_codes, cfg.link_domain_set)
+        state["org_names"] = org_names
         get_llm()
         get_embedder()
         try:
@@ -66,6 +70,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     if cfg.guards.enforce_identity:
         app.add_middleware(IdentityMiddleware, jwt_secret=cfg.jwt_secret)
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    app.include_router(control_router)
 
     @app.exception_handler(OrgContextError)
     async def handle_org_error(_: Request, exc: OrgContextError) -> JSONResponse:
@@ -109,6 +122,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             question=body.question,
             request_id=rid,
             settings=cfg,
+            org_names=state.get("org_names", {}),
         )
         write_audit_log(
             pool=state["pool"],
