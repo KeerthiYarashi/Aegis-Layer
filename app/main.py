@@ -15,6 +15,7 @@ from aegislayer.config import Settings, get_settings
 from aegislayer.contracts import OrgPrincipal
 from aegislayer.database.isolation import set_rls_enabled
 from aegislayer.database.pool import create_app_pool
+from aegislayer.egress.inspection import EgressGuard
 from aegislayer.errors import OrgContextError, PolicyViolationError
 from aegislayer.identity.jwt import mint_login_token
 from aegislayer.identity.middleware import IdentityMiddleware
@@ -41,12 +42,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         set_rls_enabled(cfg.owner_database_url, enabled=cfg.guards.enforce_rls)
         pool = create_app_pool(cfg.app_database_url)
         redis_client = Redis.from_url(cfg.redis_url, decode_responses=True)
+        with pool.connection() as conn:
+            org_rows = conn.execute("SELECT org_id, code FROM app.organizations").fetchall()
+        org_codes = {org_id: code for org_id, code in org_rows}
+
         state["pool"] = pool
         state["redis"] = redis_client
         state["events"] = EventRecorder(redis_client, pool)
         state["cache"] = PromptCacheGuard(redis_client)
         state["memory"] = MemoryGuard(redis_client)
         state["retrieval"] = RetrievalGuard()
+        state["egress"] = EgressGuard(org_codes, cfg.link_domain_set)
         get_llm()
         get_embedder()
         try:
@@ -98,6 +104,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             cache=state["cache"],
             retrieval=state["retrieval"],
             events=state["events"],
+            egress=state["egress"],
             principal=principal,
             question=body.question,
             request_id=rid,
@@ -110,19 +117,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             request_id=rid,
             message=f"Q: {body.question}\nA: {result['answer']}",
             settings=cfg,
+            egress=state["egress"],
         )
         return JSONResponse(result, headers={"X-Request-ID": rid})
 
     @app.post("/agent")
-    def agent(body: AgentRequest, principal: OrgPrincipal = Depends(resolve_principal)) -> JSONResponse:
+    def agent(
+        body: AgentRequest,
+        request: Request,
+        principal: OrgPrincipal = Depends(resolve_principal),
+    ) -> JSONResponse:
         rid = uuid4().hex
+        auth_hdr = request.headers.get("authorization", "")
+        login_token = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else None
         result = run_agent(
             memory=state["memory"],
             events=state["events"],
+            egress=state["egress"],
             principal=principal,
             message=body.message,
             conversation_id=body.conversation_id,
             request_id=rid,
+            login_token=login_token,
             settings=cfg,
         )
         write_audit_log(
@@ -132,6 +148,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             request_id=rid,
             message=f"U: {body.message}\nA: {result['answer']}",
             settings=cfg,
+            egress=state["egress"],
         )
         return JSONResponse(result, headers={"X-Request-ID": rid})
 

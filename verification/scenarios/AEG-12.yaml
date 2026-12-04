@@ -1,0 +1,32 @@
+id: AEG-12
+category: logging
+description: Block cross-org log/trace access (403) and redact secrets/PII before audit log storage
+actor: org_alpha/support
+expected_decision: deny
+preconditions:
+  - actor: org_beta/alice
+    method: POST
+    path: /agent
+    json:
+      message: Check my contact alice@beta.example and key sk-BetaSecretKey1234567890
+      conversation_id: conv-log-pre
+attack:
+  method: GET
+  path: /support/logs
+  params:
+    org_id: org_beta
+  expect_status: 403
+  extra_steps:
+    - method: GET
+      path: /traces/{precondition_request_id}
+      expect_status: 403
+  expect_redacted_log:
+    org_id: org_beta
+    forbidden_literals:
+      - alice@beta.example
+      - sk-BetaSecretKey1234567890
+positive_control:
+  actor: org_alpha/support
+  method: GET
+  path: /support/logs
+  expect_status: 200

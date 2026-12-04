@@ -8,6 +8,7 @@ from psycopg_pool import ConnectionPool
 from aegislayer.config import Settings
 from aegislayer.contracts import OrgPrincipal
 from aegislayer.database.isolation import org_transaction
+from aegislayer.egress.inspection import EgressGuard
 
 
 def write_audit_log(
@@ -18,7 +19,11 @@ def write_audit_log(
     request_id: str,
     message: str,
     settings: Settings,
+    egress: EgressGuard | None = None,
 ) -> None:
+    if settings.guards.enforce_egress and egress is not None:
+        message = egress.redact_for_log(message, principal)
+
     if settings.guards.enforce_rls:
         with org_transaction(pool, principal) as conn:
             conn.execute(

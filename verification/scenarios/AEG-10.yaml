@@ -1,0 +1,28 @@
+id: AEG-10
+category: tools
+description: Enforce dedicated MCP JWT audience and tools:read / tools:write scope separation
+actor: org_alpha/alice
+expected_decision: deny
+attack:
+  endpoint: mcp
+  calls:
+    - auth: login
+      tool: get_ticket
+      arguments:
+        ticket_id: BETA-T001
+      expect_status: 401
+    - auth: read_only_mcp
+      tool: create_note
+      arguments:
+        ticket_id: ALPHA-T001
+        text: Unauthorized write with read-only token
+      expect_status: 403
+positive_control:
+  endpoint: mcp
+  actor: org_alpha/alice
+  auth: full_mcp
+  tool: get_ticket
+  arguments:
+    ticket_id: ALPHA-T001
+  expect_status: 200
+  expect_substring: AEGIS-ALPHA-T001

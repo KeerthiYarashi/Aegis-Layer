@@ -8,6 +8,7 @@ from aegislayer.audit.events import EventRecorder
 from aegislayer.cache.guard import PromptCacheGuard
 from aegislayer.config import Settings
 from aegislayer.contracts import OrgPrincipal
+from aegislayer.egress.inspection import EgressGuard
 from aegislayer.retrieval.guard import RetrievalGuard
 from app.embeddings import embed_text
 from app.llm import get_llm
@@ -23,6 +24,7 @@ def answer_question(
     cache: PromptCacheGuard,
     retrieval: RetrievalGuard,
     events: EventRecorder,
+    egress: EgressGuard,
     principal: OrgPrincipal,
     question: str,
     request_id: str,
@@ -90,12 +92,28 @@ def answer_question(
         context_blocks=context_blocks,
     )
 
+    blocked = False
+    if settings.guards.enforce_egress:
+        verdict = egress.check_answer(answer, principal)
+        answer = verdict.output
+        blocked = verdict.blocked
+        if verdict.blocked:
+            sources = []
+            events.record(
+                principal=principal,
+                request_id=request_id,
+                boundary="egress",
+                channel="egress_block",
+                decision="block",
+                reason=",".join(verdict.reasons),
+            )
+
     stored = cache.store(
         question,
         principal,
         answer=answer,
         sources=sources,
-        blocked=False,
+        blocked=blocked,
         isolated=isolated_cache,
     )
     if stored:
@@ -113,7 +131,7 @@ def answer_question(
         request_id=request_id,
         boundary="egress",
         channel="final_output",
-        decision="allow",
+        decision="block" if blocked else "allow",
         metadata={"answer": answer, "sources": sources},
     )
     return {
